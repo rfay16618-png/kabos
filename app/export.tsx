@@ -1,25 +1,16 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { ScreenContainer } from "@/components/screen-container";
 import { clipLength, STORAGE_KEY, type Project } from "@/lib/project-types";
+import { exportProject } from "@/lib/native-media";
 
-const C = { bg: "#050505", panel: "#111111", panel2: "#1C1C1E", text: "#FFFFFF", muted: "#8E8E93", line: "#2C2C2E", warn: "#FFB020" };
-
-// معدل البت تقريبي (ميغابت/ثانية عند 30 إطار) لتقدير الحجم فقط
-const QUALITIES = [
-  { label: "480p", note: "حجم صغير", mbps: 1.5 },
-  { label: "720p", note: "جودة جيدة", mbps: 4 },
-  { label: "1080p", note: "موصى به", mbps: 8 },
-  { label: "2K", note: "جودة عالية", mbps: 16 },
-  { label: "4K", note: "أعلى جودة", mbps: 35 },
-];
-const FPS_OPTIONS = [24, 30, 60];
-
-type Status = "idle" | "running" | "done";
+const C = { bg: "#000", panel: "#1A1A1A", panel2: "#242424", text: "#FFF", muted: "#8D8D93", cyan: "#20D9FF", red: "#FF5C6C" };
+const qualities = ["480p", "720p", "1080p", "2K", "4K"];
+const fpsOptions = [24, 30, 60];
+type Status = "idle" | "running" | "done" | "error";
 
 export default function ExportScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
@@ -28,163 +19,15 @@ export default function ExportScreen() {
   const [fps, setFps] = useState(30);
   const [status, setStatus] = useState<Status>("idle");
   const [progress, setProgress] = useState(0);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY).then((raw) => {
-      const list: Project[] = raw ? JSON.parse(raw) : [];
-      const found = list.find((item) => item.id === params.id) || list[0];
-      if (found) {
-        setProject(found);
-        if (found.exportQuality) setQuality(found.exportQuality);
-        if (found.exportFps) setFps(found.exportFps);
-      }
-    });
-  }, [params.id]);
-
-  useEffect(() => () => { if (timer.current) clearInterval(timer.current); }, []);
-
-  const persist = async (patch: Partial<Project>) => {
-    if (!project) return;
-    const next = { ...project, ...patch, updatedAt: new Date().toISOString() };
-    setProject(next);
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    const list: Project[] = raw ? JSON.parse(raw) : [];
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(list.map((item) => (item.id === next.id ? next : item))));
-  };
-
-  const chooseQuality = (label: string) => { if (status === "running") return; setQuality(label); persist({ exportQuality: label }); };
-  const chooseFps = (value: number) => { if (status === "running") return; setFps(value); persist({ exportFps: value }); };
-
-  const stop = () => { if (timer.current) { clearInterval(timer.current); timer.current = null; } };
-  const start = () => {
-    stop();
-    setProgress(0);
-    setStatus("running");
-    let value = 0;
-    timer.current = setInterval(() => {
-      value = Math.min(100, value + 4);
-      setProgress(value);
-      if (value >= 100) { stop(); setStatus("done"); }
-    }, 150);
-  };
-  const cancel = () => { stop(); setProgress(0); setStatus("idle"); };
-
-  if (!project) {
-    return <ScreenContainer style={styles.container}><View style={styles.center}><Text style={styles.muted}>جاري التحميل...</Text></View></ScreenContainer>;
-  }
-
+  const [output, setOutput] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => { AsyncStorage.getItem(STORAGE_KEY).then((raw) => { const list: Project[] = raw ? JSON.parse(raw) : []; const found = list.find((item) => item.id === params.id) || list[0]; if (found) { setProject(found); setQuality(found.exportQuality || "1080p"); setFps(found.exportFps || 30); } }); }, [params.id]);
+  const persist = async (patch: Partial<Project>) => { if (!project) return; const next = { ...project, ...patch, updatedAt: new Date().toISOString() }; setProject(next); const raw = await AsyncStorage.getItem(STORAGE_KEY); const list: Project[] = raw ? JSON.parse(raw) : []; await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(list.map((item) => item.id === next.id ? next : item))); };
+  const start = async () => { if (!project || !project.media.some((item) => item.type === "video")) return; setStatus("running"); setProgress(0); setError(""); try { const path = await exportProject({ ...project, exportQuality: quality, exportFps: fps }, setProgress); setOutput(path); setStatus("done"); } catch (cause) { setError(cause instanceof Error ? cause.message : "فشل التصدير Native"); setStatus("error"); } };
+  if (!project) return <ScreenContainer style={styles.container}><Text style={styles.loading}>جاري التحميل...</Text></ScreenContainer>;
   const seconds = project.media.reduce((sum, item) => sum + clipLength(item), 0) / (project.speed || 1);
-  const selected = QUALITIES.find((q) => q.label === quality) ?? QUALITIES[2];
-  const sizeMb = (selected.mbps * (fps / 30) * seconds) / 8;
-  const empty = project.media.length === 0;
-
-  return (
-    <ScreenContainer style={styles.container}>
-      <View style={styles.topbar}>
-        <Pressable onPress={() => { cancel(); router.back(); }} style={styles.topIcon}><MaterialIcons name="close" size={25} color={C.text} /></Pressable>
-        <View style={styles.titleWrap}>
-          <Text style={styles.kicker}>إبداعي ستوديو · تصدير</Text>
-          <Text style={styles.title}>{project.name}</Text>
-        </View>
-        <View style={styles.topIcon} />
-      </View>
-
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.notice}>
-          <MaterialIcons name="info-outline" size={20} color={C.warn} />
-          <Text style={styles.noticeText}>
-            معالجة الفيديو الفعلية لم تُربط بعد. زر التجربة يعرض واجهة التقدم والإلغاء فقط، ولا يُنشئ ملف فيديو.
-          </Text>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>ملخص المشروع</Text>
-          <View style={styles.summaryRow}><Text style={styles.value}>{project.media.length}</Text><Text style={styles.label}>عدد المقاطع</Text></View>
-          <View style={styles.summaryRow}><Text style={styles.value}>{seconds.toFixed(1)} ث</Text><Text style={styles.label}>المدة</Text></View>
-          <View style={styles.summaryRow}><Text style={styles.value}>{project.ratio}</Text><Text style={styles.label}>المقاس</Text></View>
-          <View style={styles.summaryRow}><Text style={styles.value}>{project.speed}x</Text><Text style={styles.label}>السرعة</Text></View>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>الجودة</Text>
-          <View style={styles.chips}>
-            {QUALITIES.map((q) => {
-              const on = q.label === quality;
-              return (
-                <Pressable key={q.label} onPress={() => chooseQuality(q.label)} style={[styles.chip, on && styles.chipOn]}>
-                  <Text style={[styles.chipTitle, on && { color: C.bg }]}>{q.label}</Text>
-                  <Text style={[styles.chipNote, on && { color: C.bg }]}>{q.note}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={[styles.sectionTitle, { marginTop: 14 }]}>عدد الإطارات في الثانية</Text>
-          <View style={styles.chips}>
-            {FPS_OPTIONS.map((value) => {
-              const on = value === fps;
-              return (
-                <Pressable key={value} onPress={() => chooseFps(value)} style={[styles.chip, on && styles.chipOn]}>
-                  <Text style={[styles.chipTitle, on && { color: C.bg }]}>{value} fps</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={styles.muted}>الحجم التقريبي: {sizeMb < 1 ? "أقل من 1" : sizeMb.toFixed(1)} ميغابايت (تقدير فقط)</Text>
-        </View>
-
-        {status !== "idle" && (
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>{status === "running" ? "جاري التجربة..." : "انتهت التجربة"}</Text>
-            <View style={styles.barBg}><View style={[styles.barFill, { width: `${progress}%` }]} /></View>
-            <Text style={styles.muted}>{progress}%</Text>
-            {status === "done" && <Text style={styles.noticeText}>هذه محاكاة للواجهة، لم يتم إنشاء أي ملف.</Text>}
-          </View>
-        )}
-
-        {status === "running" ? (
-          <Pressable onPress={cancel} style={styles.cancel}>
-            <MaterialIcons name="stop" size={21} color={C.text} />
-            <Text style={styles.cancelText}>إلغاء</Text>
-          </Pressable>
-        ) : (
-          <Pressable disabled={empty} onPress={start} style={[styles.primary, empty && { opacity: 0.45 }]}>
-            <MaterialIcons name="play-arrow" size={22} color={C.bg} />
-            <Text style={styles.primaryText}>{status === "done" ? "إعادة التجربة" : "تجربة التصدير (محاكاة)"}</Text>
-          </Pressable>
-        )}
-        {empty && <Text style={[styles.muted, { marginTop: 8 }]}>أضف صورًا أو فيديو للمشروع أولًا.</Text>}
-      </ScrollView>
-    </ScreenContainer>
-  );
+  const canExport = project.media.some((item) => item.type === "video");
+  return <ScreenContainer style={styles.container}><View style={styles.topbar}><Pressable onPress={() => router.back()}><MaterialIcons name="close" size={24} color={C.text} /></Pressable><Text style={styles.title}>تصدير Native</Text><View style={{ width: 24 }} /></View><ScrollView contentContainerStyle={styles.content}><View style={styles.nativeBadge}><MaterialIcons name="memory" size={20} color={C.cyan} /><Text style={styles.nativeText}>المعالجة تتم محليًا عبر FFmpeg Native على جهازك</Text></View><View style={styles.card}><Text style={styles.section}>ملخص المشروع</Text><Row label="المقاطع" value={`${project.media.length}`} /><Row label="المدة" value={`${seconds.toFixed(1)} ث`} /><Row label="المقاس" value={project.ratio} /></View><View style={styles.card}><Text style={styles.section}>الجودة</Text><View style={styles.chips}>{qualities.map((item) => <Pressable key={item} onPress={() => { setQuality(item); persist({ exportQuality: item }); }} style={[styles.chip, quality === item && styles.active]}><Text style={[styles.chipText, quality === item && { color: C.bg }]}>{item}</Text></Pressable>)}</View><Text style={styles.section}>الإطارات</Text><View style={styles.chips}>{fpsOptions.map((item) => <Pressable key={item} onPress={() => { setFps(item); persist({ exportFps: item }); }} style={[styles.chip, fps === item && styles.active]}><Text style={[styles.chipText, fps === item && { color: C.bg }]}>{item} FPS</Text></Pressable>)}</View></View>{status !== "idle" && <View style={styles.card}><Text style={styles.section}>{status === "running" ? "جاري التصدير Native..." : status === "done" ? "تم إنشاء الملف" : "تعذر التصدير"}</Text><View style={styles.progress}><View style={[styles.progressFill, { width: `${progress}%` }]} /></View><Text style={styles.percent}>{progress}%</Text>{status === "done" && <><Text selectable style={styles.path}>{output}</Text><Pressable onPress={() => Share.share({ message: output })} style={styles.share}><MaterialIcons name="share" size={19} color={C.bg} /><Text style={styles.shareText}>مشاركة مسار الملف</Text></Pressable></>}{status === "error" && <Text style={styles.error}>{error}</Text>}</View>}{status === "running" ? <Pressable onPress={() => setStatus("idle")} style={styles.cancel}><Text style={styles.cancelText}>إخفاء التقدم</Text></Pressable> : <Pressable disabled={!canExport} onPress={start} style={[styles.primary, !canExport && { opacity: .4 }]}><MaterialIcons name="file-download" size={21} color={C.bg} /><Text style={styles.primaryText}>{status === "done" ? "تصدير نسخة جديدة" : "بدء التصدير الحقيقي"}</Text></Pressable>}{!canExport && <Text style={styles.hint}>التصدير Native الحالي يحتاج فيديو واحدًا على الأقل. الصور يمكن معاينتها وتحريرها داخل المشروع.</Text>}</ScrollView></ScreenContainer>;
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: C.bg },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  content: { padding: 16, paddingBottom: 40, gap: 12 },
-  topbar: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 },
-  topIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: C.panel, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center" },
-  titleWrap: { flex: 1, alignItems: "center" },
-  kicker: { color: C.muted, fontSize: 11, fontWeight: "700" },
-  title: { color: C.text, fontSize: 16, fontWeight: "900", marginTop: 3 },
-  notice: { flexDirection: "row-reverse", alignItems: "flex-start", gap: 9, backgroundColor: C.panel, borderRadius: 14, borderWidth: 1, borderColor: C.warn, padding: 12 },
-  noticeText: { flex: 1, color: C.text, fontSize: 12, lineHeight: 19, textAlign: "right" },
-  card: { backgroundColor: C.panel, borderRadius: 17, padding: 14, borderWidth: 1, borderColor: C.line, gap: 10 },
-  sectionTitle: { color: C.text, fontSize: 15, fontWeight: "900", textAlign: "right" },
-  summaryRow: { flexDirection: "row-reverse", justifyContent: "space-between", alignItems: "center" },
-  label: { color: C.muted, fontSize: 12 },
-  value: { color: C.text, fontSize: 13, fontWeight: "800" },
-  muted: { color: C.muted, fontSize: 11, textAlign: "right" },
-  chips: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 8 },
-  chip: { backgroundColor: C.panel2, borderRadius: 12, borderWidth: 1, borderColor: C.line, paddingHorizontal: 14, paddingVertical: 10, alignItems: "center", minWidth: 74 },
-  chipOn: { backgroundColor: C.text, borderColor: C.text },
-  chipTitle: { color: C.text, fontSize: 13, fontWeight: "900" },
-  chipNote: { color: C.muted, fontSize: 9, marginTop: 2 },
-  barBg: { height: 10, borderRadius: 5, backgroundColor: C.panel2, overflow: "hidden" },
-  barFill: { height: 10, backgroundColor: C.text },
-  primary: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "center", gap: 7, backgroundColor: C.text, borderRadius: 14, paddingVertical: 14 },
-  primaryText: { color: C.bg, fontWeight: "900", fontSize: 14 },
-  cancel: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "center", gap: 7, backgroundColor: C.panel2, borderRadius: 14, paddingVertical: 14, borderWidth: 1, borderColor: C.line },
-  cancelText: { color: C.text, fontWeight: "900", fontSize: 14 },
-});
+function Row({ label, value }: { label: string; value: string }) { return <View style={styles.row}><Text style={styles.value}>{value}</Text><Text style={styles.label}>{label}</Text></View>; }
+const styles = StyleSheet.create({ container: { flex: 1, backgroundColor: C.bg }, loading: { flex: 1, color: C.muted, textAlign: "center", marginTop: 80 }, topbar: { minHeight: 52, paddingHorizontal: 16, flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between" }, title: { color: C.text, fontSize: 17, fontWeight: "900" }, content: { padding: 15, gap: 12, paddingBottom: 35 }, nativeBadge: { flexDirection: "row-reverse", alignItems: "center", gap: 8, backgroundColor: "#102D34", borderRadius: 12, padding: 12 }, nativeText: { color: C.cyan, flex: 1, textAlign: "right", fontSize: 12 }, card: { backgroundColor: C.panel, borderRadius: 14, padding: 14, gap: 11 }, section: { color: C.text, fontSize: 15, fontWeight: "900", textAlign: "right" }, row: { flexDirection: "row-reverse", justifyContent: "space-between" }, label: { color: C.muted, fontSize: 12 }, value: { color: C.text, fontSize: 13, fontWeight: "800" }, chips: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 8 }, chip: { backgroundColor: C.panel2, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 10 }, active: { backgroundColor: C.cyan }, chipText: { color: C.text, fontWeight: "800", fontSize: 12 }, progress: { height: 10, borderRadius: 5, overflow: "hidden", backgroundColor: C.panel2 }, progressFill: { height: 10, backgroundColor: C.cyan }, percent: { color: C.muted, textAlign: "right", fontSize: 11 }, path: { color: C.cyan, fontSize: 10, textAlign: "left" }, primary: { flexDirection: "row-reverse", justifyContent: "center", alignItems: "center", gap: 8, backgroundColor: C.cyan, borderRadius: 12, padding: 14 }, primaryText: { color: C.bg, fontWeight: "900" }, cancel: { backgroundColor: C.panel, borderRadius: 12, padding: 14, alignItems: "center" }, cancelText: { color: C.text, fontWeight: "800" }, share: { flexDirection: "row-reverse", justifyContent: "center", gap: 7, backgroundColor: C.cyan, borderRadius: 10, padding: 11 }, shareText: { color: C.bg, fontWeight: "900" }, error: { color: C.red, fontSize: 11, textAlign: "right" }, hint: { color: C.muted, fontSize: 11, textAlign: "right", lineHeight: 18 } });

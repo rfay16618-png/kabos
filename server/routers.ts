@@ -4,6 +4,8 @@ import {
 } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
+import { invokeLLM } from "./_core/llm";
+import { z } from "zod";
 
 export const appRouter = router({
   // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
@@ -20,6 +22,17 @@ export const appRouter = router({
         success: true,
       } as const;
     }),
+  }),
+
+  studio: router({
+    improveText: publicProcedure
+      .input(z.object({ text: z.string().min(1).max(2000), action: z.enum(["polish", "shorten", "headline", "caption"]) }))
+      .mutation(async ({ input }) => {
+        const action = input.action === "polish" ? "حسّن الصياغة" : input.action === "shorten" ? "اختصر النص" : input.action === "headline" ? "حوّل النص إلى عنوان جذاب" : "قسّم النص إلى تعليقات قصيرة كل واحدة في سطر";
+        const result = await invokeLLM({ messages: [{ role: "system", content: "أنت مساعد تحرير عربي داخل تطبيق فيديو. أعد النص فقط دون مقدمات أو علامات اقتباس." }, { role: "user", content: `${action}:\n${input.text}` }], maxTokens: 800 });
+        const content = result.choices[0]?.message.content;
+        return { text: typeof content === "string" ? content.trim() : input.text };
+      }),
   }),
 
   // TODO: add feature routers here, e.g.
