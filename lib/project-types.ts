@@ -45,6 +45,7 @@ export type Project = {
   textGlow?: boolean;
   textBehindBody?: boolean;
   decoration?: string;
+  sticker?: string;
   audioVolume?: number;
   fadeIn?: boolean;
   fadeOut?: boolean;
