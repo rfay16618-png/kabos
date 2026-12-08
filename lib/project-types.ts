@@ -44,6 +44,9 @@ export type Project = {
   textGradient?: string[];
   textGlow?: boolean;
   textBehindBody?: boolean;
+  textStretch?: number;
+  bodyFeather?: number;
+  bodyEdgeStrength?: number;
   decoration?: string;
   sticker?: string;
   safeZone?: "none" | "tiktok" | "youtube" | "reels" | "story";
