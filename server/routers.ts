@@ -5,6 +5,7 @@ import {
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import { invokeLLM } from "./_core/llm";
+import { transcribeAudio } from "./_core/voiceTranscription";
 import { z } from "zod";
 
 export const appRouter = router({
@@ -32,6 +33,15 @@ export const appRouter = router({
         const result = await invokeLLM({ messages: [{ role: "system", content: "أنت مساعد تحرير عربي داخل تطبيق فيديو. أعد النص فقط دون مقدمات أو علامات اقتباس." }, { role: "user", content: `${action}:\n${input.text}` }], maxTokens: 800 });
         const content = result.choices[0]?.message.content;
         return { text: typeof content === "string" ? content.trim() : input.text };
+      }),
+  }),
+  voice: router({
+    transcribe: publicProcedure
+      .input(z.object({ audioUrl: z.string().url(), language: z.string().optional(), prompt: z.string().optional() }))
+      .mutation(async ({ input }) => {
+        const result = await transcribeAudio(input);
+        if ("error" in result) throw new Error(`${result.error}${result.details ? `: ${result.details}` : ""}`);
+        return result;
       }),
   }),
 
