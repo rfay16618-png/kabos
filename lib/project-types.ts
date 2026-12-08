@@ -36,6 +36,14 @@ export type Project = {
   captionStyle?: string;
   font?: string;
   fontSize?: number;
+  textColor?: string;
+  textStrokeColor?: string;
+  textShadowColor?: string;
+  textOpacity?: number;
+  textBrightness?: number;
+  textGradient?: string[];
+  textGlow?: boolean;
+  textBehindBody?: boolean;
   decoration?: string;
   audioVolume?: number;
   fadeIn?: boolean;
