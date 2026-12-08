@@ -46,6 +46,7 @@ export type Project = {
   textBehindBody?: boolean;
   decoration?: string;
   sticker?: string;
+  safeZone?: "none" | "tiktok" | "youtube" | "reels" | "story";
   audioVolume?: number;
   fadeIn?: boolean;
   fadeOut?: boolean;
