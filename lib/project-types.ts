@@ -50,6 +50,10 @@ export type Project = {
   decoration?: string;
   sticker?: string;
   safeZone?: "none" | "tiktok" | "youtube" | "reels" | "story";
+  blenderPreset?: "none" | "text3d" | "neon3d" | "metal3d" | "glass3d" | "particles";
+  adjustExposure?: number;
+  adjustContrast?: number;
+  adjustSaturation?: number;
   audioVolume?: number;
   fadeIn?: boolean;
   fadeOut?: boolean;
